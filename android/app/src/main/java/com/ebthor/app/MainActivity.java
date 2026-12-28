@@ -30,6 +30,10 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
     private DisplayManager displays;
     private LinearLayout root;
     private ScreenView inlineBottom;
+    // One screen only: a small button in the corner puts the companion away (the game fills
+    // the screen and shows all its own windows) or brings it back beside the game.
+    private FrameLayout frame;
+    private TextView companionButton;
     // analog state, so stick/hat movement becomes clean press/release pairs
     private final boolean[] dir = new boolean[4];
     private int scrollDir;
@@ -294,6 +298,17 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
                 })
                 .create();
         artDialog.setOnCancelListener(d -> Native.setArtState(4));   // backed out: asked again next time
+        // It takes the buttons while it is up, and most did nothing in it, as if the title had
+        // hung. Start, X, Y and the shoulders now put it away and play on; A, B, the D-pad and
+        // touch work the dialog as in any other.
+        artDialog.setOnKeyListener((d, code, e) -> {
+            if (code == KeyEvent.KEYCODE_BUTTON_START || code == FACE_TOP || code == FACE_LEFT
+                    || code == KeyEvent.KEYCODE_BUTTON_L1 || code == KeyEvent.KEYCODE_BUTTON_R1) {
+                if (e.getAction() == KeyEvent.ACTION_UP) { d.cancel(); Native.tapTop(); }
+                return true;
+            }
+            return false;
+        });
         artDialog.show();
     }
 
@@ -488,7 +503,9 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
         root.setBackgroundColor(0xff000000);
         root.addView(new ScreenView(this, 0, Native.topWidth(), Native.topHeight()),
                 new LinearLayout.LayoutParams(-1, 0, 1f));
-        setContentView(root);
+        frame = new FrameLayout(this);
+        frame.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(frame);
         hideSystemUi();
         displays.registerDisplayListener(this, null);
         attachBottom();
@@ -551,7 +568,12 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
             presentation = null;
         }
         if (second != null && presentation == null) {
-            if (inlineBottom != null) { root.removeView(inlineBottom); inlineBottom = null; root.setOrientation(LinearLayout.VERTICAL); }
+            if (inlineBottom != null) {
+                root.removeView(inlineBottom); inlineBottom = null; root.setOrientation(LinearLayout.VERTICAL);
+                root.getChildAt(0).setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1f));
+                frame.removeView(companionButton); companionButton = null;
+                Native.setCompanionShown(true);
+            }
             try {
                 presentation = new BottomPresentation(this, second);
                 presentation.show();
@@ -567,7 +589,30 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
             root.setOrientation(LinearLayout.HORIZONTAL);
             inlineBottom = new ScreenView(this, 1, Native.bottomWidth(), Native.bottomHeight());
             root.addView(inlineBottom, new LinearLayout.LayoutParams(0, -1, 0.6f));
+            // (its size so far, full width by a share of the height, would leave it no height here)
+            root.getChildAt(0).setLayoutParams(new LinearLayout.LayoutParams(0, -1, 1f));
+            float dp = getResources().getDisplayMetrics().density;
+            companionButton = new TextView(this);
+            companionButton.setTextSize(13);
+            companionButton.setTextColor(0xffffffff);
+            companionButton.setBackgroundColor(0xff15122a);
+            companionButton.setAlpha(0.55f);
+            companionButton.setFocusable(false);   // the pad's buttons are the game's
+            companionButton.setPadding((int) (12 * dp), (int) (7 * dp), (int) (12 * dp), (int) (7 * dp));
+            companionButton.setOnClickListener(v -> {
+                boolean hide = inlineBottom.getVisibility() == View.VISIBLE;
+                getPreferences(MODE_PRIVATE).edit().putBoolean("companionAway", hide).apply();
+                showInline(!hide);
+                noteInput();
+            });
+            frame.addView(companionButton, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.RIGHT));
+            showInline(!getPreferences(MODE_PRIVATE).getBoolean("companionAway", false));
         }
+    }
+    private void showInline(boolean on) {
+        inlineBottom.setShown(on);
+        companionButton.setText(on ? "Hide companion" : "Companion");
+        Native.setCompanionShown(on);
     }
 
     @Override public void onDisplayAdded(int id) { attachBottom(); }
@@ -606,8 +651,7 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
     @Override protected void onPause() {
         super.onPause();
         if (!running) return;
-        for (int i = 0; i < held.length; i++) if (held[i] > 0) { held[i] = 0; Native.button(i, false); }   // nothing stays stuck down
-        java.util.Arrays.fill(dir, false);
+        releaseAll();   // nothing stays stuck down
         Native.setPaused(true);
         idleHandler.removeCallbacks(idleCheck);
     }
@@ -652,12 +696,33 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
     private static final int FACE_BOTTOM = KeyEvent.KEYCODE_BUTTON_B;
     private static final int FACE_TOP = KeyEvent.KEYCODE_BUTTON_X;
     private static final int FACE_LEFT = KeyEvent.KEYCODE_BUTTON_Y;
-    private final int[] held = new int[12];   // several keys may press the same SNES button
+    // What is down now, by where it comes from (a key of a device, or a stick direction), and
+    // the SNES button each one presses: several may press the same one. Kept by source, not as
+    // a count, so a release that never arrives (it went to another window) cannot leave a
+    // button stuck and deaf: its next press lets go first, then presses again.
+    private final java.util.HashMap<Integer, Integer> down = new java.util.HashMap<>();
+    private final android.os.Handler pressHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private static int keySource(KeyEvent e) { return e.getDeviceId() << 16 ^ e.getKeyCode(); }
 
-    private void press(int snes, boolean down) {
-        int was = held[snes];
-        held[snes] = Math.max(0, was + (down ? 1 : -1));
-        if ((was > 0) != (held[snes] > 0)) Native.button(snes, held[snes] > 0);
+    private void press(int source, int snes, boolean on) {
+        if (on) {
+            boolean stuck = down.containsKey(source);
+            boolean was = down.containsValue(snes);
+            down.put(source, snes);
+            if (stuck) {
+                Native.button(snes, false);
+                pressHandler.postDelayed(() -> { if (down.containsValue(snes)) Native.button(snes, true); }, 50);
+            } else if (!was) Native.button(snes, true);
+        } else {
+            Integer b = down.remove(source);
+            if (b != null && !down.containsValue(b)) Native.button(b, false);
+        }
+    }
+    private void releaseAll() {
+        pressHandler.removeCallbacksAndMessages(null);
+        down.clear();
+        java.util.Arrays.fill(dir, false);
+        for (int i = 0; i < 12; i++) Native.button(i, false);
     }
 
     private static int mapKey(int code) {
@@ -674,6 +739,9 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
             case KeyEvent.KEYCODE_DPAD_DOWN: return Native.DOWN;
             case KeyEvent.KEYCODE_DPAD_LEFT: return Native.LEFT;
             case KeyEvent.KEYCODE_DPAD_RIGHT: return Native.RIGHT;
+            // what button mappers and remote-style pads send for "confirm"
+            case KeyEvent.KEYCODE_DPAD_CENTER: case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER: case KeyEvent.KEYCODE_SPACE: return Native.A;
             default: return -1;
         }
     }
@@ -701,13 +769,15 @@ public final class MainActivity extends Activity implements DisplayManager.Displ
                 : code == KeyEvent.KEYCODE_BUTTON_THUMBR ? Native.UI_PAGE_RIGHT : -1;
         if (ui >= 0) { if (down && e.getRepeatCount() == 0) Native.uiAction(ui); return true; }
         int b = mapKey(code);
-        if (b < 0) return super.dispatchKeyEvent(e);
-        if (e.getRepeatCount() == 0) press(b, down);
+        // A pad whose buttons arrive under other names: on the title, any of them starts.
+        if (b < 0 && KeyEvent.isGamepadButton(code) && Native.beforePlay()) b = Native.A;
+        if (b < 0 && !(this.down.containsKey(keySource(e)) && !down)) return super.dispatchKeyEvent(e);
+        if (e.getRepeatCount() == 0) press(keySource(e), b, down);
         return true;
     }
 
     private void setDir(int i, int button, boolean on) {
-        if (dir[i] != on) { dir[i] = on; press(button, on); noteInput(); }
+        if (dir[i] != on) { dir[i] = on; press(-1 - i, button, on); noteInput(); }
     }
 
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {

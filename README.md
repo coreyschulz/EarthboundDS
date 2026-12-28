@@ -82,6 +82,10 @@ anything is loaded, so a wrong file never touches your saves.
 - **Menus**: every game menu (Goods, Equip, Who?, shops, battle Goods/PSI...) appears
   as buttons in the game's own layout. A tap moves the game's cursor there and
   confirms, so the game itself does everything as usual.
+- **Title and file select**: tap either screen to start, and pick a file with on-screen
+  buttons, whatever the pad is set to.
+- **One screen only** (Odin 3 and the like): the companion sits beside the game, and the
+  corner button hides it. The game then fills the screen and shows all its own windows.
 - **Continue where you left off**: if the app is closed mid-game, the title screen
   offers to resume from that exact moment.
 - **Save backups**: each time the game saves, a copy is kept (the newest 30, labelled with

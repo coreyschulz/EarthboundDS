@@ -178,6 +178,10 @@ class BottomUI {
   std::vector<HitInfo> hitList() const { std::vector<HitInfo> v; for (auto& h : hits_) v.push_back({h.x, h.y, h.w, h.h, h.kind, h.arg}); return v; }
   void restoreFrom(const BottomUI& o) { if (this != &o) { this->~BottomUI(); new (this) BottomUI(o); } }
   void setAmbient(uint32_t colour, bool credits) { ambient_ = colour; credits_ = credits; }
+  // File select: the game's menu is waiting for buttons (the bottom screen offers them too).
+  void setStartPad(bool on) { startPad_ = on; }
+  // A tap on the game's own screen before play: the same as a button on the title.
+  void tapTop() { if (beforePlay()) keyReq_.push_back({-1, 8}); }
   void setNameEntry(const NameEntryView& v) { entry_ = v; }
   void setKeyboardBackdrop(uint32_t a, uint32_t b) { kbBgA_ = a; kbBgB_ = b; }
   void setBattle(const BattleView& v) { battle_ = v; }
@@ -286,7 +290,7 @@ class BottomUI {
 
  private:
   struct Hit { int x, y, w, h, kind, arg; };
-  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick, HRa, HArt, HGoodsAct, HAutoStop, HBackup, HBackupPage, HTitleBackups };
+  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick, HRa, HArt, HGoodsAct, HAutoStop, HBackup, HBackupPage, HTitleBackups, HStart };
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;
@@ -356,6 +360,8 @@ class BottomUI {
   std::string restoreReq_, backupArm_, backupMsg_, restoreWhen_;   // backupArm_: the row tapped once
   uint64_t backupArmUntil_ = 0, backupMsgUntil_ = 0;
   int backupPage_ = 0;
+  bool startPad_ = false;       // file select is up: drawStartPad
+  void drawStartPad(Canvas& c);
   bool titleBackups_ = false;   // the title screen shows the backups list
   int drawBackups(Canvas& c, int top);   // returns the y below it
   SharedVal<int> artState_{0}, artPct_{0};

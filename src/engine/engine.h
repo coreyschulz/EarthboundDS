@@ -80,6 +80,9 @@ class Engine {
   void pinch(int cx, int cy, int dist, int phase) { ui_.pinch(cx, cy, dist, phase); }
   void setMapFog(bool on) { Settings st = ui_.settings(); st.mapFog = on; ui_.setSettings(st); applyMapFog(); }   // tests
   void uiAction(UiAction a) { ui_.action(a); }
+  void tapTop() { ui_.tapTop(); }   // a tap on the game's screen
+  // One screen only, with the companion put away: the game shows all its own windows.
+  void setCompanionShown(bool on) { companionShown_ = on; }
 
   // Development access.
   Snes* snes() { return snes_; }
@@ -294,6 +297,9 @@ class Engine {
   std::string statePath(int slot) const;
   void refreshStateSlots();
   int heldFrames_[12] = {};
+  bool companionShown_ = true;
+  uint64_t downAt_[12] = {};      // frame each button went down
+  bool rawDown_[12] = {}, upWaits_[12] = {};   // held now; let go too soon for the game to have seen it
   std::vector<uint8_t> lastSram_;
   SaveBackups backups_;
   uint64_t frame_ = 0;

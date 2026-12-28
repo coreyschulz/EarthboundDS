@@ -219,6 +219,12 @@ void Engine::setButton(int button, bool pressed) {
     if (pressed) dirHeld_ |= 1 << button; else dirHeld_ &= ~(1 << button);
   }
   if (!snes_ || button < 0 || button > 11) return;
+  // The game reads the pad once a frame. A button mapper (or a very quick tap on a slow
+  // device) can press and let go between two reads: hold it long enough to be seen.
+  if (!pressed && rawDown_[button] && frame_ - downAt_[button] < 3) { upWaits_[button] = true; return; }
+  upWaits_[button] = false;
+  if (pressed && !rawDown_[button]) downAt_[button] = frame_;
+  rawDown_[button] = pressed;
   int target = button;
   if (pressed) {
     // Riding the bicycle ($9883 = 3), B rings its bell. The game gives B nothing to do
@@ -1220,6 +1226,7 @@ void Engine::noticeNewItems() {
 
 void Engine::chooseBottomScreen() {
   bool kbLoop = patches_.keyboardActive();
+  ui_.setStartPad(false);
   Ppu* ppu = snes_->ppu;
   // first, before any screen below returns early: a screen that follows the game's fades
   // (the one after a lost battle among them) must not keep the last one it saw
@@ -1257,7 +1264,7 @@ void Engine::chooseBottomScreen() {
     if (!kb) kbSigValid_ = false;
   }
   // Hide the game's on-screen keyboard window (BG3 tiles 1..30 x 9..24) while ours is up.
-  ppu->bg3Mask = kb;
+  ppu->bg3Mask = kb && companionShown_;   // (put away on a single screen: the game's own stays)
   ppu->bg3MaskX0 = 8; ppu->bg3MaskX1 = 248; ppu->bg3MaskY0 = 71; ppu->bg3MaskY1 = 199;
   if (kb) {
     patches_.setInGame(true);   // the naming keyboard never appears in the attract demo
@@ -1394,14 +1401,15 @@ void Engine::chooseBottomScreen() {
     if (prePhase_ == 2 && std::abs(px - swirlX_) + std::abs(py - swirlY_) > 96) preBattle_ = 0;
     if (preBattle_ <= 0) prePhase_ = 0;
   }
-  if (ui_.settings().battleUi && patches_.inGame() && game_.partyMember(0) && !startFlow_ && updateBattle()) {
+  if (!companionShown_ && bg3Battle_) { bg3Battle_ = false; ppu->bg3CellMaskOn = false; }   // the game's battle windows are back
+  if (companionShown_ && ui_.settings().battleUi && patches_.inGame() && game_.partyMember(0) && !startFlow_ && updateBattle()) {
     preBattle_ = 0; prePhase_ = 0;
     ui_.setPreBattle(0);
     ui_.setScreen(Screen::Battle);
     return;
   }
   battleMenu_ = false;
-  if (preBattle_ > 0 && ui_.settings().battleUi && patches_.inGame()) {   // swirl until the battle shows
+  if (preBattle_ > 0 && companionShown_ && ui_.settings().battleUi && patches_.inGame()) {   // swirl until the battle shows
     preBattle_--;
     ui_.setPreBattle(prePhase_ ? prePhase_ : 2);
     ui_.setScreen(Screen::Battle);
@@ -1475,6 +1483,9 @@ void Engine::chooseBottomScreen() {
   // The opening cutscene pans over the town, so its edge colour keeps changing: stay
   // black from naming until the player takes control instead of flickering along.
   bool opening = newGame_ && !tracker_.introDone && patches_.inGame();
+  // From file select until the naming keyboard opens or the field shows ("Please name him."
+  // waits for a button too, with no menu up).
+  ui_.setStartPad(patches_.inGame() && startFlow_ && !opening && !ppu->forcedBlank && ppu->brightness == 15 && !ppu->bgLayer[0].tilemapWider);
   ui_.setAmbient(opening ? 0 : mostCommon(edge), !patches_.inGame());
   ui_.setScreen(Screen::Ambient);
 }
@@ -1798,6 +1809,8 @@ void Engine::runFrame(bool shown) {
   if (!back.empty()) ui_.setRestoreResult(restoreBackup(back));
   for (int b = 0; b < 12; b++)   // timed holds from the debug interface
     if (heldFrames_[b] > 0 && --heldFrames_[b] == 0) setButton(b, false);
+  for (int b = 0; b < 12; b++)
+    if (upWaits_[b] && frame_ - downAt_[b] >= 3) setButton(b, false);
   driveKeyboard();
   updateRunning();
   menuNow_ = readMenu();

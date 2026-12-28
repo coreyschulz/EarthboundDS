@@ -88,6 +88,7 @@ void BottomUI::drawStateButtons(Canvas& c, int y, bool withSave) {
 void BottomUI::drawAmbient(Canvas& c) {
   c.clear(ambient_);
   if (debugTools_ && credits_) drawStateButtons(c, 8, false);
+  if (startPad_) drawStartPad(c);
   if (!credits_) return;
   int lum = (int)((ambient_ >> 16) & 0xff) * 3 + (int)((ambient_ >> 8) & 0xff) * 6 + (int)(ambient_ & 0xff);
   uint32_t fg = lum < 1280 ? 0x9a98b0 : 0x3a3850;
@@ -98,6 +99,16 @@ void BottomUI::drawAmbient(Canvas& c) {
     c.text((c.w() - c.textWidth(t)) / 2, y + 7, t, kWinText);
     hit((c.w() - bw) / 2, y, bw, 28, HTitleBackups, 0);
     return;
+  }
+  {   // the title can always be left by touch, whatever the buttons are set to
+    int w = 300, x = (c.w() - w) / 2, y = 62, h = 48;
+    bool pressed = pressedKey_ == 6000 && pressedTimer_ > 0;
+    if (pressedTimer_ > 0) pressedTimer_--;
+    c.panel(x, y, w, h, pressed ? kWinHi : kWin, kCursor);
+    std::string t = "Tap to start", s = "or press any button";
+    c.text(x + (w - c.textWidth(t)) / 2, y + 8, t, kCursor);
+    c.text(x + (w - c.textWidth(s)) / 2, y + 26, s, kWinText);
+    hit(x, y, w, h, HStart, 0);
   }
   if (resume_) {   // the app was closed mid-game: offer to pick up right there
     // in the pop-ups' style (see drawToast): accent edge and bar, heading top left, a tap
@@ -124,6 +135,22 @@ void BottomUI::drawAmbient(Canvas& c) {
   std::string a = "Made with Claude", b = "Prompted by dylosama";
   c.text((c.w() - c.textWidth(a)) / 2, c.h() - 44, a, fg);
   c.text((c.w() - c.textWidth(b)) / 2, c.h() - 28, b, fg);
+}
+
+// File select (and a new game's text speed, sound and window choices): the pad's buttons by
+// touch, so a game can be started even when the real ones do not reach the app.
+void BottomUI::drawStartPad(Canvas& c) {
+  struct Btn { const char* label; int x, y, w, h, button; };
+  static const Btn btns[6] = {{"Up", 78, 84, 72, 56, 4}, {"Down", 78, 208, 72, 56, 5},
+                              {"Left", 8, 146, 72, 56, 6}, {"Right", 148, 146, 72, 56, 7},
+                              {"Choose", 252, 96, 144, 84, 8}, {"Back", 252, 196, 144, 56, 0}};
+  for (const Btn& b : btns) {
+    bool pressed = pressedKey_ == 3000 + b.button && pressedTimer_ > 0;
+    c.panel(b.x, b.y, b.w, b.h, pressed ? kWinHi : kWin, b.button == 8 ? kCursor : kWinBorder);
+    c.text(b.x + (b.w - c.textWidth(b.label)) / 2, b.y + (b.h - 13) / 2, b.label, b.button == 8 ? kCursor : kWinText);
+    hit(b.x, b.y, b.w, b.h, HPad, b.button);
+  }
+  if (pressedTimer_ > 0) pressedTimer_--;
 }
 
 // The button that brings in a save from another playthrough (title screen and Settings),
@@ -3862,6 +3889,7 @@ void BottomUI::tap(int x, int y) {
         else if (now_ < raOutArmUntil_) { ach_->logout(); raOutArmUntil_ = 0; }
         else raOutArmUntil_ = now_ + 240;   // 4 s to confirm
         break;
+      case HStart: keyReq_.push_back({-1, 8}); pressedKey_ = 6000; pressedTimer_ = 8; break;
       case HTitleBackups: titleBackups_ = h.arg != 0; backupArmUntil_ = 0; backupPage_ = 0; break;
       case HImport:
         if (now_ < importArmUntil_) { importReq_ = true; importArmUntil_ = 0; }

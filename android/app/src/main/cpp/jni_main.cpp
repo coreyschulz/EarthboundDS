@@ -36,7 +36,7 @@ std::atomic<bool> gRun{false}, gPaused{false};
 AAudioStream* gAudio = nullptr;
 const int kRate = 48000, kFramesPerTick = kRate / 60;
 void raisePriority();
-void pinToCores(int first, int last);
+void pinToFast();
 void screenShift(int which, int& dx, int& dy);
 
 // Integer-upscale src into the window buffer (nearest), letting the compositor
@@ -120,20 +120,39 @@ void present(int which, ANativeWindow* win, const uint32_t* src, int w, int h, i
   ANativeWindow_unlockAndPost(win);
 }
 
+// Set when the fast audio path kept running dry: the ordinary, better buffered one is used.
+bool gAudioSafe = false;
+
 void openAudio() {
   AAudioStreamBuilder* b = nullptr;
   if (AAudio_createStreamBuilder(&b) != AAUDIO_OK) return;
   AAudioStreamBuilder_setSampleRate(b, kRate);
   AAudioStreamBuilder_setChannelCount(b, 2);
   AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_I16);
-  AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+  AAudioStreamBuilder_setPerformanceMode(b, gAudioSafe ? AAUDIO_PERFORMANCE_MODE_NONE : AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
   if (AAudioStreamBuilder_openStream(b, &gAudio) == AAUDIO_OK) {
-    AAudioStream_setBufferSizeInFrames(gAudio, kFramesPerTick * 4);
+    AAudioStream_setBufferSizeInFrames(gAudio, kFramesPerTick * (gAudioSafe ? 6 : 4));
     AAudioStream_requestStart(gAudio);
   } else {
     gAudio = nullptr;
   }
   AAudioStreamBuilder_delete(b);
+}
+
+// The device plays on when a slow stretch leaves it nothing: it has then read past everything
+// written, and what is written next lands behind it, unheard, for good (issue #7: the
+// correction in loop() is far too small to catch up). Silence is written up to the reading
+// point and a little beyond, so the sound goes on after a short gap.
+bool resyncAudio(int64_t fill, int ahead) {
+  static const std::vector<int16_t> quiet(480 * 2);
+  int64_t need = -fill + ahead;
+  while (need > 0) {
+    int k = (int)std::min<int64_t>(need, 480);
+    aaudio_result_t r = AAudioStream_write(gAudio, quiet.data(), k, 0);
+    if (r <= 0) return false;
+    need -= r;
+  }
+  return true;
 }
 
 // Latest finished frame, handed from the emulation thread to the render thread.
@@ -163,7 +182,7 @@ std::thread gBottomThread;
 std::atomic<bool> gBottomDim{false};
 
 void bottomLoop() {
-  pinToCores(3, 6);
+  pinToFast();
   Frame local;
   std::vector<uint32_t> lastBottom;
   ANativeWindow* lastBottomWin = nullptr;
@@ -206,7 +225,7 @@ void bottomLoop() {
 
 void renderLoop() {
   raisePriority();
-  pinToCores(3, 6);
+  pinToFast();
   gBottomThread = std::thread(bottomLoop);
   Frame local[2];
   GlPresenter gl;
@@ -302,19 +321,51 @@ void raisePriority() {   // display-level priority so scheduling hiccups do not 
   if (setpriority(PRIO_PROCESS, gettid(), -8) != 0) setpriority(PRIO_PROCESS, gettid(), -4);
 }
 
-// Keep a thread on the fast cores (the Thor: 3-6 performance, 7 prime; 0-2 are the
-// efficiency cores, which cannot emulate a frame in time while scrolling).
-void pinToCores(int first, int last) {
-  cpu_set_t set;
-  CPU_ZERO(&set);
-  int n = (int)sysconf(_SC_NPROCESSORS_CONF);
-  for (int i = first; i <= last && i < n; i++) CPU_SET(i, &set);
-  if (first < n) sched_setaffinity(gettid(), sizeof(set), &set);
+// Which cores are fast, from what the kernel says of each: everything above the slowest kind,
+// leaving a lone prime core to others when three or more remain (the Thor: 3-6 of 0-2 | 3-6 |
+// 7; a Snapdragon 665: 4-7). The slow ones cannot emulate a frame in time while scrolling.
+// Nothing readable, or cores too alike or too few to choose from: the system decides.
+struct Cores { cpu_set_t fast, slow; bool known = false; };
+const Cores& cores() {
+  static const Cores c = [] {
+    Cores r;
+    CPU_ZERO(&r.fast); CPU_ZERO(&r.slow);
+    int n = std::min((int)sysconf(_SC_NPROCESSORS_CONF), (int)CPU_SETSIZE);
+    std::vector<long> cap;
+    for (const char* leaf : {"cpu_capacity", "cpufreq/cpuinfo_max_freq"}) {
+      cap.clear();
+      for (int i = 0; i < n; i++) {
+        long v = 0;
+        std::ifstream f("/sys/devices/system/cpu/cpu" + std::to_string(i) + "/" + leaf);
+        if (!(f >> v) || v <= 0) break;
+        cap.push_back(v);
+      }
+      if ((int)cap.size() == n && n > 0 && *std::max_element(cap.begin(), cap.end()) > *std::min_element(cap.begin(), cap.end()) * 1.2) break;
+      cap.clear();
+    }
+    if (cap.empty()) return r;
+    long lo = *std::min_element(cap.begin(), cap.end()), hi = *std::max_element(cap.begin(), cap.end());
+    std::vector<int> fast;
+    for (int i = 0; i < n; i++) if (cap[i] > lo * 1.2) fast.push_back(i);
+    if (std::count(cap.begin(), cap.end(), hi) == 1 && fast.size() >= 4)
+      fast.erase(std::find_if(fast.begin(), fast.end(), [&](int i) { return cap[i] == hi; }));
+    if (fast.size() < 3) return r;
+    for (int i : fast) CPU_SET(i, &r.fast);
+    for (int i = 0; i < n; i++) if (cap[i] <= lo * 1.2) CPU_SET(i, &r.slow);
+    r.known = true;
+    std::string s;
+    for (int i : fast) s += " " + std::to_string(i);
+    LOGI("fast cores:%s of %d", s.c_str(), n);
+    return r;
+  }();
+  return c;
 }
+void pinToFast() { if (cores().known) sched_setaffinity(gettid(), sizeof(cpu_set_t), &cores().fast); }
+void pinToSlow() { if (cores().known) sched_setaffinity(gettid(), sizeof(cpu_set_t), &cores().slow); }
 
 void loop() {
   raisePriority();
-  pinToCores(3, 6);
+  pinToFast();
   using clock = std::chrono::steady_clock;
   const int64_t kFrameNs = 1000000000LL / 60;
   std::vector<int16_t> samples((kFramesPerTick + 16) * 2);
@@ -323,9 +374,13 @@ void loop() {
   auto statT = clock::now();
   double sumMs = 0, maxMs = 0;
   int statN = 0, statLate = 0;
+  double missed = 0;   // refreshes lately gone by without a game frame (decays over a second or so)
+  int dry = 0;         // times the sound ran out lately
+  auto dryT = clock::now();
   while (gRun) {
     if (gPaused) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); lastVs = 0; continue; }
     int64_t vs = 0;
+    bool catchUp = false;
     {
       std::unique_lock<std::mutex> l(gVsLock);
       bool got = gVsCv.wait_for(l, std::chrono::milliseconds(50), [&] { return gVsCount != seen || !gRun; });
@@ -339,6 +394,12 @@ void loop() {
       acc += period;
       if (acc < kFrameNs - 2000000) continue;   // 120 Hz panel: every other refresh
       acc -= kFrameNs;
+      // A device that keeps missing refreshes would play in slow motion, with sound that runs
+      // out: there the missed game frame is run as well, undrawn, so the game keeps its speed.
+      // One late frame now and then (the Thor) is left as it is: the picture just waits.
+      bool behind = acc >= kFrameNs - 2000000;
+      missed = missed * 0.98 + (behind ? 1 : 0);
+      if (behind && missed > 4) { catchUp = true; acc -= kFrameNs; }
       if (acc > kFrameNs) acc = 0;
     }
     // (no vsync for 50 ms, e.g. screen off: just keep going at about 60 Hz)
@@ -373,7 +434,26 @@ void loop() {
     bool audioOn = st == AAUDIO_STREAM_STATE_STARTING || st == AAUDIO_STREAM_STATE_STARTED;
     if (audioOn) {
       int64_t fill = AAudioStream_getFramesWritten(gAudio) - AAudioStream_getFramesRead(gAudio);
-      int64_t adj = (kFramesPerTick * 2 - fill) / 64;   // target: two frames buffered
+      // Two frames buffered, or as much as fits with room left for the frame about to be
+      // written (a Retroid Pocket Duo Lite's whole buffer is 1536 samples).
+      int room = AAudioStream_getBufferSizeInFrames(gAudio);
+      const int target = std::min(kFramesPerTick * (gAudioSafe ? 4 : 2), std::max(room - kFramesPerTick - 16, room / 3));
+      if (fill < 0 && st == AAUDIO_STREAM_STATE_STARTED) {
+        if (clock::now() - dryT > std::chrono::seconds(10)) { dryT = clock::now(); dry = 0; }
+        bool ok = resyncAudio(fill, target);
+        if (dry == 0) LOGI("audio ran out by %lld frames: %s", (long long)-fill, ok ? "caught up" : "could not catch up");
+        dry += ok ? 1 : 4;
+        if (dry > 15 && !gAudioSafe) {
+          std::lock_guard<std::mutex> g(gLock);
+          gAudioSafe = true;
+          AAudioStream_close(gAudio); gAudio = nullptr;
+          openAudio();
+          audioOn = false;   // the new stream from the next frame on
+          LOGI("audio stream reopened with more buffering");
+        }
+        fill = target;
+      }
+      int64_t adj = (target - fill) / 64;
       if (adj > 8) adj = 8;
       if (adj < -8) adj = -8;
       n += (int)adj;
@@ -394,6 +474,12 @@ void loop() {
           gGameFrames++;
           hiddenMs = hiddenMs * 0.8 + ms(h0) * 0.2;
         }
+      }
+      if (catchUp && !gEngine->fastForward()) {
+        gEngine->runFrame(false);
+        gGameFrames++;
+        gEngine->audio(samples.data(), kFramesPerTick);
+        if (audioOn) AAudioStream_write(gAudio, samples.data(), kFramesPerTick, 0);
       }
       auto f0 = clock::now();
       gEngine->runFrame();
@@ -484,6 +570,16 @@ JNIEXPORT void JNICALL Java_com_ebthor_app_Native_touch(JNIEnv*, jclass, jint x,
   if (gEngine) gEngine->touch(x, y, action);
 }
 
+JNIEXPORT void JNICALL Java_com_ebthor_app_Native_tapTop(JNIEnv*, jclass) {
+  std::lock_guard<std::mutex> g(gLock);
+  if (gEngine) gEngine->tapTop();
+}
+
+JNIEXPORT void JNICALL Java_com_ebthor_app_Native_setCompanionShown(JNIEnv*, jclass, jboolean on) {
+  std::lock_guard<std::mutex> g(gLock);
+  if (gEngine) gEngine->setCompanionShown(on);
+}
+
 JNIEXPORT void JNICALL Java_com_ebthor_app_Native_pinch(JNIEnv*, jclass, jint cx, jint cy, jint dist, jint phase) {
   std::lock_guard<std::mutex> g(gLock);
   if (gEngine) gEngine->pinch(cx, cy, dist, phase);
@@ -563,7 +659,7 @@ JNIEXPORT void JNICALL Java_com_ebthor_app_Native_cancelLauncherArt(JNIEnv*, jcl
 // lowest priority so the game never waits for it; about a minute on the Thor.
 JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_makeLauncherArt(JNIEnv* env, jclass, jstring jrom, jstring jdir) {
   if (!gEngine) return false;
-  pinToCores(0, 2);
+  pinToSlow();
   setpriority(PRIO_PROCESS, gettid(), 19);
   const char* rom = env->GetStringUTFChars(jrom, nullptr);
   const char* dir = env->GetStringUTFChars(jdir, nullptr);

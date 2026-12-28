@@ -22,6 +22,17 @@ final class ScreenView extends FrameLayout implements SurfaceHolder.Callback {
         surface.getHolder().addCallback(this);
         addView(surface, new LayoutParams(1, 1, Gravity.CENTER));
         if (which == 1) surface.setOnTouchListener((v, e) -> { forwardTouch(e); return true; });
+        else setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { MainActivity.noteInput(); Native.tapTop(); }
+            return true;
+        });
+    }
+
+    /** Shown or put away. The surface itself too: coming back to the app, Android shows a
+     *  visible surface again over the game even when the view around it is gone. */
+    void setShown(boolean on) {
+        setVisibility(on ? VISIBLE : GONE);
+        surface.setVisibility(on ? VISIBLE : GONE);
     }
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {

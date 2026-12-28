@@ -491,6 +491,9 @@ int main(int argc, char** argv) {
     else if (cmd == "goods") { ebt::GoodsRequest r; is >> r.member >> r.slot >> r.action >> r.target; eng.ui().requestGoods(r); }
     else if (cmd == "pinch") { int x, y, d, ph; is >> x >> y >> d >> ph; eng.pinch(x, y, d, ph); }   // pinch cx cy spread phase (0 start, 1 move, 2 end)
     else if (cmd == "tap") { int x, y; is >> x >> y; eng.touch(x, y, 0); eng.touch(x, y, 2); }
+    else if (cmd == "taptop") eng.tapTop();
+    else if (cmd == "companion") { int v; is >> v; eng.setCompanionShown(v); }
+    else if (cmd == "blip") { std::string b; is >> b; eng.setButton(btn.at(b), true); eng.setButton(btn.at(b), false); }   // down and up between two frames
     else if (cmd == "ui") { int a; is >> a; eng.uiAction((ebt::UiAction)a); }
     else if (cmd == "poke") { unsigned a, v; is >> std::hex >> a >> v; snes->ram[a & 0x1ffff] = v; }
     else if (cmd == "peek") { unsigned a, n; is >> std::hex >> a >> n; printf("peek %05x:", a); for (unsigned i = 0; i < n; i++) printf(" %02x", snes->ram[(a + i) & 0x1ffff]); printf("\n"); }   // peek addr count (hex)
