@@ -50,6 +50,9 @@ struct Settings {
   bool cheatToolbox = false;   // broken items go to a toolbox (Escargo Express storage)
   bool cheatNoDadCall = false; // Dad never calls to suggest a break
   bool cheatTeleport = false;  // Travel spins like Teleport beta: no long run needed
+  bool cheatMaxDamage = false; // every hit the party lands takes 9999 HP
+  int encounterPct = 100;      // enemies on the map, percent of the game's own chance (0 = none)
+  int expPct = 100;            // exp from battles, percent of the game's own
   bool mapHintDone = false;    // the Map tab's "Flags show where to go" line was dismissed
   bool tourDone = false;       // the first-start cards on what this screen offers were shown
 };
@@ -290,7 +293,7 @@ class BottomUI {
 
  private:
   struct Hit { int x, y, w, h, kind, arg; };
-  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick, HRa, HArt, HGoodsAct, HAutoStop, HBackup, HBackupPage, HTitleBackups, HStart };
+  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HRate, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick, HRa, HArt, HGoodsAct, HAutoStop, HBackup, HBackupPage, HTitleBackups, HStart };
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;

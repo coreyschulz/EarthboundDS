@@ -413,6 +413,12 @@ int main(int argc, char** argv) {
       int code = f ? eng.importSave(d.data(), d.size()) : 3; eng.ui().setImportResult(code);
       printf("importsave %s: %d (import asked %d)\n", n.c_str(), code, (int)eng.ui().takeImportRequest());
     }
+    else if (cmd == "protect") {   // protect label: what the game's copy protection sees (cheats.h); sum and flag must be ok, and the ROM hash the same whatever the cheats
+      std::string l; is >> l; const uint8_t* rom = snes->cart->rom;
+      auto sum = [&](int want) { uint16_t v = 0; for (int i = 0x33; i >= 0; i--) v += rom[0xA11C + i] | rom[0xA11D + i] << 8; return v == (rom[want] | rom[want + 1] << 8); };
+      uint64_t h = 1469598103934665603ull; for (int i = 0; i < (int)snes->cart->romSize; i++) h = (h ^ rom[i]) * 1099511628211ull;
+      printf("protect %s sum1 %s sum2 %s flag %04x sram %d rom %016llx\n", l.c_str(), sum(0x1FFEF) ? "ok" : "BAD", sum(0x3FDF2) ? "ok" : "BAD", snes->ram[0xB539] | snes->ram[0xB53A] << 8, (int)snes->cart->ramSize, (unsigned long long)h);
+    }
     else if (cmd == "setopt") {   // setopt tabsBottom 1 (only the options tests need)
       std::string k; int v; is >> k >> v; auto st = eng.ui().settings();
       if (k == "tabsBottom") st.tabsBottom = v; else if (k == "haptics") st.haptics = v; else if (k == "mapHintDone") st.mapHintDone = v; else if (k == "tourDone") st.tourDone = v; else if (k == "cheatNoDadCall") st.cheatNoDadCall = v; else if (k == "cheatTeleport") st.cheatTeleport = v; else if (k == "modernControls") st.modernControls = v;
@@ -753,8 +759,8 @@ int main(int argc, char** argv) {
       eng.setButton(btn.at("A"), true); for (int i = 0; i < 4; i++) frame(); eng.setButton(btn.at("A"), false); for (int i = 0; i < 2; i++) frame();
     }
     else if (cmd == "fakewater") { int v; is >> v; if (v && snes->cpu->execHook != waterHook) { waterPrev = snes->cpu->execHook; snes->cpu->execHook = waterHook; } else if (!v && snes->cpu->execHook == waterHook) snes->cpu->execHook = waterPrev; }
-    else if (cmd == "cheat") { std::string n; int v; is >> n >> v; ebt::CheatFlags f = ebt::gCheats; if (n == "jeff") f.jeffFixes = v; else if (n == "drops") f.alwaysDrops = v; else if (n == "water") f.waterWalk = v; else if (n == "toolbox") f.toolbox = v; ebt::setCheats(f);
-      auto st = eng.ui().settings(); st.cheatJeff = f.jeffFixes; st.cheatDrops = f.alwaysDrops; st.cheatWater = f.waterWalk; st.cheatToolbox = f.toolbox; eng.ui().setSettings(st); }
+    else if (cmd == "cheat") { std::string n; int v; is >> n >> v; ebt::CheatFlags f = ebt::gCheats; if (n == "jeff") f.jeffFixes = v; else if (n == "drops") f.alwaysDrops = v; else if (n == "water") f.waterWalk = v; else if (n == "toolbox") f.toolbox = v; else if (n == "damage") f.maxDamage = v; else if (n == "encounters") f.encounterPct = v; else if (n == "exp") f.expPct = v; ebt::setCheats(f);
+      auto st = eng.ui().settings(); st.cheatJeff = f.jeffFixes; st.cheatDrops = f.alwaysDrops; st.cheatWater = f.waterWalk; st.cheatToolbox = f.toolbox; st.cheatMaxDamage = f.maxDamage; st.encounterPct = f.encounterPct; st.expPct = f.expPct; eng.ui().setSettings(st); }
     else if (cmd == "rawtext") { for (uint8_t ch : eng.rawText_) { if (ch >= 0x50 && ch < 0xB0) putchar(ch - 0x30); else printf("<%02x>", ch); } printf("\n"); eng.rawText_.clear(); }
     else if (cmd == "trk") { for (int i = 1; i < ebt::kNumEnemies; i++) if (eng.tracker().enemiesSeen[i]) printf("beaten %d %s\n", i, eng.game().enemyName(i).c_str()); for (auto& f : eng.tracker().fought) printf("fought %d x%d\n", f.first, f.second); for (auto& d : eng.tracker().done) printf("done %s\n", d.c_str()); printf("kinds beaten %d of %d\n", eng.tracker().enemiesSeenCount(eng.game()), eng.game().realEnemyCount()); }
     else if (cmd == "seen") { int a, b; is >> a >> b; for (int i = a; i <= b && i < 256; i++) eng.tracker().enemiesSeen.set(i); }   // mark enemies met

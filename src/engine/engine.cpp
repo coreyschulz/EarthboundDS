@@ -38,7 +38,7 @@ Engine::~Engine() {
   if (snes_) { flush(); snes_free(snes_); }
 }
 
-// Settings file: one "name 0|1" per line.
+// Settings file: one "name number" per line (0|1 for the switches).
 static Settings readSettings(const std::string& path) {
   Settings s;
   std::ifstream f(path);
@@ -61,6 +61,9 @@ static Settings readSettings(const std::string& path) {
     else if (k == "cheatToolbox") s.cheatToolbox = v;
     else if (k == "cheatNoDadCall") s.cheatNoDadCall = v;
     else if (k == "cheatTeleport") s.cheatTeleport = v;
+    else if (k == "cheatMaxDamage") s.cheatMaxDamage = v;
+    else if (k == "encounterPct") s.encounterPct = std::clamp(v, 0, 200);
+    else if (k == "expPct") s.expPct = std::clamp(v, 100, 1000);
     else if (k == "mapHintDone") s.mapHintDone = v;
     else if (k == "tourDone") s.tourDone = v;
   }
@@ -71,7 +74,8 @@ static void writeSettings(const std::string& path, const Settings& s) {
   std::ostringstream f;
   f << "smooth " << s.smooth << "\nwide " << s.wide << "\nbattleUi " << s.battleUi
     << "\nbattleHideTop " << s.battleHideTop << "\npopups " << s.popups << "\nmenus " << s.menus << "\nmodernControls " << s.modernControls << "\nhaptics " << s.haptics << "\ntabsBottom " << s.tabsBottom << "\nmapFog " << s.mapFog
-    << "\ncheatJeff " << s.cheatJeff << "\ncheatDrops " << s.cheatDrops << "\ncheatWater " << s.cheatWater << "\ncheatToolbox " << s.cheatToolbox << "\ncheatNoDadCall " << s.cheatNoDadCall << "\ncheatTeleport " << s.cheatTeleport << "\nmapHintDone " << s.mapHintDone << "\ntourDone " << s.tourDone << "\n";
+    << "\ncheatJeff " << s.cheatJeff << "\ncheatDrops " << s.cheatDrops << "\ncheatWater " << s.cheatWater << "\ncheatToolbox " << s.cheatToolbox << "\ncheatNoDadCall " << s.cheatNoDadCall << "\ncheatTeleport " << s.cheatTeleport
+    << "\ncheatMaxDamage " << s.cheatMaxDamage << "\nencounterPct " << s.encounterPct << "\nexpPct " << s.expPct << "\nmapHintDone " << s.mapHintDone << "\ntourDone " << s.tourDone << "\n";
   writeFileAtomicLater(path, f.str());
 }
 
@@ -80,6 +84,7 @@ void Engine::applySettings() {
   smoothScroll_ = s.smooth;
   CheatFlags f;   // the Cheats tab
   f.jeffFixes = s.cheatJeff; f.alwaysDrops = s.cheatDrops; f.waterWalk = s.cheatWater; f.toolbox = s.cheatToolbox;
+  f.maxDamage = s.cheatMaxDamage; f.encounterPct = s.encounterPct; f.expPct = s.expPct;
   setCheats(f);
   applyMapFog();
 }

@@ -3700,12 +3700,66 @@ void BottomUI::drawToolbox(Canvas& c, const std::vector<int>& items, int top) {
   }
 }
 
+// The two rates on the Cheats page: - and + step through these, in percent of the game's own.
+static const std::vector<int> kRateSteps[2] = {{0, 25, 50, 75, 100, 150, 200}, {100, 150, 200, 300, 500, 1000}};
+
+static std::string rateLabel(int which, int pct) {
+  if (pct == 100) return "Normal";
+  if (which == 0) return pct == 0 ? "Off" : fmt("%d%%", pct);
+  return pct % 100 ? fmt("%d.%dx", pct / 100, pct % 100 / 10) : fmt("%dx", pct / 100);
+}
+
+// The next step up or down from a value (the same one at either end).
+static int rateStep(int which, int pct, int dir) {
+  const auto& v = kRateSteps[which];
+  if (dir > 0) { for (int p : v) if (p > pct) return p; return v.back(); }
+  for (auto it = v.rbegin(); it != v.rend(); ++it) if (*it < pct) return *it;
+  return v.front();
+}
+
 // Cheats: game changes some players like, each off until switched on. They take effect at
 // once (the next night, battle or step) and are kept with the other options.
 void BottomUI::drawCheats(Canvas& c, int top) {
   c.panel(2, top, c.w() - 4, c.h() - top - 2, col::panel, col::border);
-  c.textWrap(12, top + 6, c.w() - 24, "Changes to the game's rules, for a smoother run. Off unless you switch them on; your save is not changed.", col::dim);
+  c.textWrap(12, top + 6, c.w() - 24, "Changes to the game's rules, for a smoother run. Everything is as in the original until you change it here.", col::dim);
+  const int listTop = top + 34, bottom = c.h() - 4;
+  c.setClip(0, listTop, c.w(), bottom);
+  int y = listTop + 2 - cheatScroll_;
+  // a target cut to the part of the list that shows
+  auto hitIn = [&](int hx, int hy, int hw, int hh, int kind, int arg) {
+    int a = std::max(hy, listTop), b = std::min(hy + hh, bottom);
+    if (b > a) hit(hx, a, hw, b - a, kind, arg);
+  };
+  struct Rate { int v; const char* name; const char* desc; } rates[] = {
+      {settings_.encounterPct, "Enemy encounters", "How often enemies appear as you explore. Off: none, but story battles still happen. Any already near you stay until you move on."},
+      {settings_.expPct, "EXP from battles", "Multiplies what each member earns from a win."},
+  };
+  for (int i = 0; i < 2; i++) {
+    const Rate& o = rates[i];
+    const int bw = 28, bh = 24, vw = 52, sw = 2 * bw + vw, sx = c.w() - 14 - sw, tw = sx - 22;
+    int lines = c.textWrap(14, 0, tw, o.desc, 0, false);
+    int h = std::max(22 + lines * 13, bh + 8);
+    if (y + h >= listTop && y <= bottom) {
+      bool on = o.v != 100;
+      c.panel(6, y, c.w() - 12, h, col::bg2, on ? col::ok : col::dim);
+      c.text(14, y + 3, o.name, on ? col::ok : col::text);
+      c.textWrap(14, y + 18, tw, o.desc, col::dim);
+      int sy = y + (h - bh) / 2;
+      for (int k = 0; k < 2; k++) {   // - and +, dim at the end of their range
+        const char* l = k ? "+" : "-";
+        int bx = k ? sx + bw + vw : sx;
+        bool can = rateStep(i, o.v, k ? 1 : -1) != o.v;
+        c.panel(bx, sy, bw, bh, can ? col::panelHi : col::barBg, can ? col::accent : col::dim);
+        c.text(bx + (bw - c.textWidth(l)) / 2, sy + 5, l, can ? col::accent : col::dim);
+        if (can) hitIn(bx - 4, y, bw + 8, h, HRate, i * 2 + k);
+      }
+      std::string v = rateLabel(i, o.v);
+      c.text(sx + bw + (vw - c.textWidth(v)) / 2, sy + 5, v, on ? col::ok : col::text);
+    }
+    y += h + 4;
+  }
   struct Opt { bool* v; const char* name; const char* desc; } opts[] = {
+      {&settings_.cheatMaxDamage, "Max damage", "Every hit your party lands does 9999 damage. Attacks can still miss, and the very last boss is not affected."},
       {&settings_.cheatJeff, "Jeff always repairs", "Each night Jeff fixes a broken item he is clever enough for (normally a 1 in 4 chance)."},
       {&settings_.cheatDrops, "Enemies always drop", "Every win brings the enemy's item, the rarest gear included (normally as little as 1 in 128)."},
       {&settings_.cheatWater, "Wade at full speed", "Walk through water as fast as on land."},
@@ -3713,9 +3767,6 @@ void BottomUI::drawCheats(Canvas& c, int top) {
       {&settings_.cheatNoDadCall, "No break calls from Dad", "Dad no longer phones every two hours or so to suggest a break. Calling him to save still works."},
       {&settings_.cheatTeleport, "Easy teleport", "Travel on the Map tab uses Teleport beta's spin even before Ness learns it: a little room around him, not a long, clear run."},
   };
-  const int listTop = top + 34, bottom = c.h() - 4;
-  c.setClip(0, listTop, c.w(), bottom);
-  int y = listTop + 2 - cheatScroll_;
   for (int i = 0; i < (int)(sizeof opts / sizeof opts[0]); i++) {
     const Opt& o = opts[i];
     int lines = c.textWrap(14, 0, c.w() - 110, o.desc, 0, false);
@@ -3728,8 +3779,7 @@ void BottomUI::drawCheats(Canvas& c, int top) {
     c.panel(sx, sy, 54, 22, *o.v ? 0x2f6b3a : col::barBg, *o.v ? col::ok : col::dim);
     c.fill(*o.v ? sx + 32 : sx + 4, sy + 4, 18, 14, *o.v ? col::ok : col::dim);
     c.text(*o.v ? sx + 7 : sx + 26, sy + 4, *o.v ? "On" : "Off", col::text);
-    int hy = std::max(y, listTop);
-    if (std::min(y + h, bottom) > hy) hit(6, hy, c.w() - 12, std::min(y + h, bottom) - hy, HCheat, i);
+    hitIn(6, y, c.w() - 12, h, HCheat, i);
     y += h + 4;
   }
   c.resetClip();
@@ -3926,8 +3976,15 @@ void BottomUI::tap(int x, int y) {
         break;
       }
       case HCheat: {
-        bool* v[6] = {&settings_.cheatJeff, &settings_.cheatDrops, &settings_.cheatWater, &settings_.cheatToolbox, &settings_.cheatNoDadCall, &settings_.cheatTeleport};
-        if (h.arg >= 0 && h.arg < 6) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
+        bool* v[7] = {&settings_.cheatMaxDamage, &settings_.cheatJeff, &settings_.cheatDrops, &settings_.cheatWater, &settings_.cheatToolbox, &settings_.cheatNoDadCall, &settings_.cheatTeleport};
+        if (h.arg >= 0 && h.arg < 7) { *v[h.arg] = !*v[h.arg]; settingsChanged_ = true; }
+        break;
+      }
+      case HRate: {   // arg: which rate * 2, + 1 for "+"
+        int which = h.arg / 2;
+        int& v = which == 0 ? settings_.encounterPct : settings_.expPct;
+        v = rateStep(which, v, h.arg & 1 ? 1 : -1);
+        settingsChanged_ = true;
         break;
       }
       case HStateSave: stateReq_ = h.arg; break;

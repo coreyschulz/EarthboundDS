@@ -68,7 +68,8 @@ anything is loaded, so a wrong file never touches your saves.
 - **Stats**: play time, completion, items found and an enemy compendium (tap an
   enemy you have met for its stats, possible drop and how often you have fought it).
 - **Settings**: smooth scrolling, widescreen, touch battles, touch menus, map fog and more; a
-  drawing of the Thor with every control labelled; cheats; RetroAchievements; and
+  drawing of the Thor with every control labelled; cheats (how often enemies appear, down
+  to none; exp up to 10x; max damage; and more); RetroAchievements; and
   **save import** (carry on from a cartridge or emulator: pick its `.srm` battery
   save and the game restarts at its file select; the save it replaces is kept as a
   backup).

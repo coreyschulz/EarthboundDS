@@ -48,7 +48,28 @@ enum : uint32_t {
   // does Escargo Express handing stored items back, called from C1920D.
   kGiveItem = 0xC18BC6,
   kEscargoDeliverReturn = 0xC19210,   // that call's return address as pushed by its JSL
+  // Enemies on the map (C02668, for each new stretch of map that scrolls near): the area's
+  // chance in percent is at DP $02 and the roll, 0..99, in A; roll < chance puts enemies
+  // there. The Magic Butterfly has its own roll earlier (C02734), and battles the story
+  // starts do not come through here: both stay as they are.
+  kSpawnChanceCmp = 0xC02832,    // CMP $02
+  // Exp: the enemies' total, already divided among the members standing, is at DP $06 (32
+  // bits), about to be stored at $A974, shown in the message and given to each of them.
+  // Once for a normal win, once for an instant one (enemies too weak to fight).
+  kExpShareBattle = 0xC25FBC,    // LDA $06
+  kExpShareInstant = 0xC263C0,   // LDA $06
+  // A hit lands (C27EAF): DP $04 = damage, Y = who takes it. Both are final here: shields are
+  // worked out, and a hit on Giygas has been turned onto a party member (C27EE6..C27F33; at
+  // the routine's start Y would still say Giygas). What a shield throws back is worked out
+  // from the caller's own copy of the damage, so it does not grow.
+  kDamageLands = 0xC27F4A,       // LDA $0013,Y
 };
+
+// Battlers: 32 records at 7E:9FAC, 78 bytes each: +0 enemy id (word), +0E side (0 = the party).
+static const uint32_t kBattlers = 0x9FAC, kBattlerSize = 78, kBattlerCount = 32;
+static const uint32_t kAttackerPtr = 0xA970;
+static const int kMaxDamage = 9999;
+static const uint32_t kMaxExp = 9999999;   // what the game's own exp message has room for
 
 static const uint32_t kItemTable = 0x155000;   // ROM file offset; 39-byte records
 static const uint32_t kChar = 0x99CE, kCharSize = 95, kCharItems = 35, kSlots = 14;
@@ -142,6 +163,41 @@ static void repairFromToolbox(Snes* s) {
   }
 }
 
+static uint16_t rd16(const uint8_t* ram, uint32_t a) { return (uint16_t)(ram[a] | ram[a + 1] << 8); }
+static void wr16(uint8_t* ram, uint32_t a, int v) { ram[a] = (uint8_t)v; ram[a + 1] = (uint8_t)(v >> 8); }
+
+static void scaleSpawnChance(Snes* s) {
+  uint32_t at = (uint16_t)(s->cpu->dp + 0x02);
+  int chance = rd16(s->ram, at);
+  wr16(s->ram, at, (chance * gCheats.encounterPct + 99) / 100);   // rounded up: rare is not never
+}
+
+static void scaleExp(Snes* s) {
+  uint32_t at = (uint16_t)(s->cpu->dp + 0x06);
+  uint32_t was = rd16(s->ram, at) | (uint32_t)rd16(s->ram, at + 2) << 16;
+  uint64_t v = (uint64_t)was * (uint32_t)gCheats.expPct / 100;
+  if (v > kMaxExp) v = was > kMaxExp ? was : kMaxExp;
+  wr16(s->ram, at, (int)(v & 0xffff));
+  wr16(s->ram, at + 2, (int)(v >> 16));
+}
+
+static bool isBattler(uint32_t p) {
+  return p >= kBattlers && p < kBattlers + kBattlerSize * kBattlerCount && (p - kBattlers) % kBattlerSize == 0;
+}
+
+// The last battle is a script: Giygas's forms change by turns and prayers, and beating one
+// by damage is not part of it. He takes what the game says.
+static bool isGiygas(int id) { return (id >= 218 && id <= 221) || id == 229; }
+
+static void maxDamage(Snes* s) {
+  uint8_t* ram = s->ram;
+  uint32_t target = s->cpu->y, attacker = rd16(ram, kAttackerPtr);
+  if (!isBattler(target) || !isBattler(attacker)) return;
+  if (ram[attacker + 0x0E] != 0 || ram[target + 0x0E] != 1) return;   // the party hitting an enemy
+  if (isGiygas(rd16(ram, target))) return;
+  wr16(ram, (uint16_t)(s->cpu->dp + 0x04), kMaxDamage);
+}
+
 void cheatsExecSlow(void* mem, uint32_t pc) {
   Snes* s = (Snes*)mem;
   Cpu* cpu = s->cpu;
@@ -161,6 +217,16 @@ void cheatsExecSlow(void* mem, uint32_t pc) {
       break;
     case kGiveItem:
       if (gCheats.toolbox) giveItem(s);
+      break;
+    case kSpawnChanceCmp:
+      if (gCheats.encounterPct != 100) scaleSpawnChance(s);
+      break;
+    case kExpShareBattle:
+    case kExpShareInstant:
+      if (gCheats.expPct != 100) scaleExp(s);
+      break;
+    case kDamageLands:
+      if (gCheats.maxDamage) maxDamage(s);
       break;
     default:
       break;
